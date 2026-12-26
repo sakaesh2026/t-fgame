@@ -15,7 +15,7 @@ import { RECORDS, versus } from './records.js';
 import { FONT, canvasTex } from './textures.js';
 import { FINISH_Z, laneX, LANES } from './track.js';
 import { rng } from './rng.js';
-import { Rank } from './rank.js';
+import { Rank, okName } from './rank.js';
 import { CAST, TYPES, okType } from './cast.js';
 import { Sprint } from './ev_sprint.js';
 import { LongJump } from './ev_longjump.js';
@@ -32,14 +32,16 @@ import { Shot } from './ev_shot.js';
 import { Hammer } from './ev_hammer.js';
 
 CanvasRenderingContext2D.prototype.roundRect ||= function (x, y, w, h) { this.rect(x, y, w, h); };
-const VER = 5, KEY = 'tfgame';
+const VER = 6, KEY = 'tfgame';
 const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(KEY + k) || '{}') }; } catch { return { ...d }; } };
 const save = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch { } };
 const pickN = a => a[Math.random() * a.length | 0];
 const HOME = 'nagai';     // メニューの背景にする競技場
-// ランダム対戦で相手に見える名前：ニックネームは使わず、番号から自動でつける
+// ランダム対戦で、ニックネームが使えない言葉だったときの名前：番号から自動でつける
 const PC = ['あかい', 'あおい', 'しろい', 'くろい', 'きんの', 'ぎんの', 'みどり', 'むらさき'], PA = ['チーター', 'タカ', 'ウサギ', 'ツバメ', 'ダチョウ', 'トラ', 'オオカミ', 'キツネ', 'シカ', 'ペガサス', 'ライオン', 'ハヤブサ'];
 const pubName = id => { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PC[h % 8] + PA[(h >>> 5) % 12]; };
+/** だれかと対戦で見せる名前 */
+const pubShow = (name, id) => okName(String(name ?? '').trim()) ? String(name).trim().slice(0, 8) : pubName(id), AUTO = /^(はやて|つばさ|ひかり|いなずま|かぜ|すばる)\d{2}$/;
 const PUB_EV = ['100', '110h', '800', 'lj', 'walk', 'jav', 'sc', 'tj', 'hj', 'pv', 'sp', 'ht'];
 const CLS = { '100': Sprint, '110h': Sprint, lj: LongJump, jav: Javelin, relay: Relay, walk: Walk, '800': Run800, sc: Steeple, tj: TripleJump, hj: HighJump, pv: PoleVault, sp: Shot, ht: Hammer };
 /** 混成競技の得点表（男子十種競技の計算式） */
@@ -48,7 +50,7 @@ const SCORE = { '100': r => 25.4347 * Math.max(0, 18 - r) ** 1.81, '110h': r => 
 
 class App {
   constructor() {
-    this.opt = load('opt', { easy: false, shake: 1, quality: 'auto', sound: true, voice: true, bgm: true, crowd: .8, rank: true, show: 'full' }); this.lag = load('lag', { v: 'ontouchstart' in window ? .035 : .02 }); this.me = load('me', { name: '', type: pickN(TYPES), col: Math.random() * 8 | 0 }); this.me.type = okType(this.me.type); if (!this.me.name) this.me.name = pickN(['はやて', 'つばさ', 'ひかり', 'いなずま', 'かぜ', 'すばる']) + (Math.random() * 90 + 10 | 0); this.pb = load('pb', {});
+    this.opt = load('opt', { easy: false, shake: 1, quality: 'auto', sound: true, voice: true, bgm: true, crowd: .8, rank: true, show: 'full' }); this.lag = load('lag', { v: 'ontouchstart' in window ? .035 : .02 }); this.me = load('me', { name: '', type: pickN(TYPES), col: Math.random() * 8 | 0 }); this.me.type = okType(this.me.type); if (!this.me.name) this.me.name = pickN(['はやて', 'つばさ', 'ひかり', 'いなずま', 'かぜ', 'すばる']) + (Math.random() * 90 + 10 | 0); this.me.named ??= AUTO.test(this.me.name) ? 0 : 1; save('me', this.me); this.pb = load('pb', {});
     this.R = { solo: true, host: true, players: [], set: { ev: '100', theme: 'auto', cpu: 'mid' } }; this.frameT = 0; this.n = 0; this.scale = 1; this.ft = []; this.focus = new THREE.Vector3();
   }
   async boot() {
@@ -57,7 +59,7 @@ class App {
     this.world = new World(r, q); this.cam = new THREE.PerspectiveCamera(70, 1, .06, 620); this.world.scene.add(this.cam); this.post = new Post(r, q); this.pov = new Pov(this.cam, this.opt); this.sound = new Sound(this.opt); this.net = new Net(); this.motion = new Motion(); this.lagS = load('lagS', { v: .09 }); this.rank = new Rank(this); this.rank.change = ev => { if (this.ui.name === 'rank' && (!ev || ev === this.ui.rkEv)) this.ui.rank(); }; this.ui = new UI(this); this.input = new Input($('#touch')); this.input.touch = go => this.sound.unlock(go); for (const k of ['touchend', 'click', 'keydown']) addEventListener(k, () => this.sound.unlock(), { capture: true, passive: true }); this.input.hitJump = (x, y) => this.ui.jumpHit(x, y); this.input.on = null;
     addEventListener('resize', () => this.size()); addEventListener('orientationchange', () => setTimeout(() => this.size(), 250)); document.addEventListener('visibilitychange', () => { if (document.hidden) { this.hidAt = Date.now(); this.sound.away(); return; } this.last = 0; this.sound.returned(); if (IOS && this.sound.c && !this.ev && ['lobby', 'pub'].includes(this.ui.name)) this.ui.toast('画面を1回タップすると、音がもどります', 3000); this.wake(); this.net.wakeUp(Date.now() - (this.hidAt || Date.now())); }); addEventListener('pagehide', () => { if (this.net.connected && !this.R.solo && !this.net.isHost) this.net.up?.send({ t: 'bye' }); });
     this.makeScreen(); this.setTheme(HOME); this.size(); this.netEvents(); this.makeConfetti(); window.__tf = this;
-    setInterval(() => { this.pubTick(); this.netTick(); }, 250); setTimeout(() => { try { this.sound.prep(); } catch { } this.sound.loadVoice(); }, 900); const room = new URLSearchParams(location.search).get('room'); await this.attract(); requestAnimationFrame(t => this.loop(t)); $('#boot').classList.add('off'); setTimeout(() => $('#boot').remove(), 700);
+    setInterval(() => { this.pubTick(); this.netTick(); }, 250); setTimeout(() => { try { this.sound.prep(); } catch { } this.sound.loadVoice(); for (const n of ['ev', 'st']) new Image().src = `assets/pv/${n}.webp`; }, 900); const room = new URLSearchParams(location.search).get('room'); await this.attract(); requestAnimationFrame(t => this.loop(t)); $('#boot').classList.add('off'); setTimeout(() => $('#boot').remove(), 700);
     if (/^\d{4}$/.test(room || '')) this.invited(room); else this.ui.title();
   }
   quality() { const m = this.opt.quality, small = Math.min(screen.width, screen.height) < 500, touch = navigator.maxTouchPoints > 1, weak = (navigator.hardwareConcurrency || 4) <= 2; if (m === 'low' || (m === 'auto' && weak)) return { shadow: 1024, msaa: 2, blur: 5, dpr: 1.2, live: 0 }; if (m === 'high') return { shadow: 2048, msaa: 4, blur: 12, dpr: 2.2, live: 1 }; return { shadow: touch ? 1280 : 2048, msaa: 4, blur: touch ? 6 : 10, dpr: small ? 1.7 : 1.45, live: touch ? 0 : 1 }; }
@@ -83,7 +85,7 @@ class App {
   loop(now) {
     requestAnimationFrame(t => this.loop(t)); const raw = this.last ? now - this.last : 16; this.last = now; const dt = Math.min(.12, Math.max(.001, raw / 1000)); this.adapt(raw); this.frameT = performance.now(); this.step(dt);
     // 画面の下にかくれている間は、背景をたまにだけ描く（発熱と電池をおさえる）
-    this.nf = (this.nf | 0) + 1; this.skip = !!this.ui.cover; if (!this.skip || this.nf % 4 === 0) this.draw();
+    this.nf = (this.nf | 0) + 1; this.skip = !!this.ui.cover; if (!this.skip || (this.nf % 4 === 0 && !this.ui.full)) this.draw();
   }
   step(dt) {
     let v = 0, crowd = .25, zone = 0, blur = 0; const E = this.ev, P = this.post.u;
@@ -110,7 +112,10 @@ class App {
   }
   /** 選手えらびを終えて、背景の走る選手たちにもどす */
   endPick() { if (!this.pickK) return; this.pickK = 0; this.pkw = ''; this.pk?.dispose(); this.pk = null; this.cam.clearViewOffset(); if (this.pickRing) this.pickRing.visible = false; if (this.att) { this.endAttract(); this.attract(); } }
-  attractTick(dt) { if (!this.att || !this.att.every(x => x.ready)) return; if (this.ui.name === 'pick') return this.pickTick(dt); if (this.pickK) return this.endPick(); const c = this.cam, port = c.aspect < 1; this.attD += dt * 4.6; if (this.attD > 74) { this.attD = 0; } const z0 = FINISH_Z - 88, z = z0 + this.attD; this.att.forEach((x, i) => { const s = x.S; s.v = 10.4; s.dr = 0; s.d = this.attD; s.ph = (s.ph + dt * .47 * 2.24) % 1; x.ath.place(laneX(x.info.lane), z + x.o, 0); x.pose(s, dt); x.ath.sway(dt, .5, Math.sin(s.ph * 6.28) * .3); }); const w = Math.sin(this.attD * .05); if (port) { c.position.set(-39.6, 1.05 + w * .2, z + 6); c.up.set(0, 1, 0); c.lookAt(-40.6, .6, z + .3); } else { c.position.set(-45.3, 1.0 + w * .2, z + 6.2); c.up.set(0, 1, 0); c.lookAt(-44.0, 1.12, z + .3); } c.fov = port ? 58 : 42; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.focus.set(-41, 0, z); }
+  /** 競技場の見学：その競技場にして、カメラがぐるりと回る */
+  flyAt(th) { if (!(th in THEMES) || this.ev) return; this.setTheme(th); const V = (x, y, z) => new THREE.Vector3(x, y, z), C = L => new THREE.CatmullRomCurve3(L, true, 'catmullrom', .5); this.fl = { t: 0, p: C([V(-43.6, 1.7, -46), V(-42.4, 2.3, -6), V(-39, 5.5, 34), V(-14, 14, 66), V(24, 16, 58), V(41, 9, 18), V(37, 6, -26), V(14, 15, -64), V(-18, 11, -76), V(-41, 4, -72)]), q: C([V(-39, 6, 40), V(-34, 9, 70), V(8, 13, 84), V(58, 12, 24), V(20, 4, -30), V(-22, 8, -46), V(-60, 13, 8), V(-46, 9, 24), V(-30, 11, 50), V(-36, 8, 40)]) }; this.ui.fly(th); }
+  flyTick(dt) { const F = this.fl, c = this.cam, u = (F.t += dt) / 34 % 1; F.p.getPoint(u, c.position); F.q.getPoint(u, F.o ||= new THREE.Vector3()); c.up.set(0, 1, 0); c.lookAt(F.o); c.fov = c.aspect < 1 ? 78 : 60; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.focus.set(F.o.x * .5 + c.position.x * .5, 0, F.o.z * .5 + c.position.z * .5); }
+  attractTick(dt) { if (this.fl && this.ui.name !== 'fly') { this.fl = null; this.setTheme(HOME); } if (!this.att || !this.att.every(x => x.ready)) return; if (this.ui.name === 'pick') return this.pickTick(dt); if (this.pickK) return this.endPick(); const c = this.cam, port = c.aspect < 1; this.attD += dt * 4.6; if (this.attD > 74) { this.attD = 0; } const z0 = FINISH_Z - 88, z = z0 + this.attD; this.att.forEach((x, i) => { const s = x.S; s.v = 10.4; s.dr = 0; s.d = this.attD; s.ph = (s.ph + dt * .47 * 2.24) % 1; x.ath.place(laneX(x.info.lane), z + x.o, 0); x.pose(s, dt); x.ath.sway(dt, .5, Math.sin(s.ph * 6.28) * .3); }); if (this.fl) return this.flyTick(dt); const w = Math.sin(this.attD * .05); if (port) { c.position.set(-39.6, 1.05 + w * .2, z + 6); c.up.set(0, 1, 0); c.lookAt(-40.6, .6, z + .3); } else { c.position.set(-45.3, 1.0 + w * .2, z + 6.2); c.up.set(0, 1, 0); c.lookAt(-44.0, 1.12, z + .3); } c.fov = port ? 58 : 42; c.updateProjectionMatrix(); c.updateMatrixWorld(); this.focus.set(-41, 0, z); }
   endAttract() { this.att?.forEach(x => x.dispose()); this.att = null; }
 
   // ── 大型ビジョン ──
@@ -144,18 +149,19 @@ class App {
       case 'record': this.R = { solo: true, host: true, code: '', players: [this.prof(true)], set: { ev: '100', theme: 'auto', cpu: '0' }, rec: { g: this.R.rec?.g || 'm' } }; U.record(this.R.rec.g); this.sound.setMusic(true); break;
       case 'recg': if (R.rec) { R.rec.g = v; U.record(v); } break; case 'recgo': if (R.rec) { R.set.ev = v; this.startEvent(); } break;
       case 'rank': this.rank.open(180000); U.rank(); break; case 'rkev': U.rank(v); break; case 'rkgo': this.R = { solo: true, host: true, code: '', players: [this.prof(true)], set: { ...this.R.set, ...load('set', {}), ev: v } }; if (this.R.set.cpu === '0') this.R.set.cpu = 'mid'; U.lobby(this.R); break;
-      case 'quick': this.quick(); break; case 'now': if (R.pub && R.host && !this.ev && R.at) R.at = Math.min(R.at, this.net.now()); break;
-      case 'pick': U.pick(); break; case 'name': this.me.name = (v || '').trim().slice(0, 8) || 'ななし'; save('me', this.me); break; case 'type': this.me.type = v; save('me', this.me); U.pick(); break; case 'col': this.me.col = +v; save('me', this.me); U.pick(); break;
+      case 'quick': if (!this.me.pubok) { U.nick('quick'); break; } this.quick(); break; case 'nick': U.nick(); break; case 'nickok': this.nickOk(); break; case 'now': if (R.pub && R.host && !this.ev && R.at) R.at = Math.min(R.at, this.net.now()); break;
+      case 'pick': U.pick(); break; case 'name': this.me.name = (v || '').trim().slice(0, 8) || 'ななし'; this.me.named = 1; save('me', this.me); break; case 'type': this.me.type = v; save('me', this.me); U.pick(); break; case 'col': this.me.col = +v; save('me', this.me); U.pick(); break;
       case 'help': U.help(); break; case 'settings': U.settings(); break;
       case 'sndtest': this.soundTest(); break;
       case 'opt': { const [k, x] = v.split(':'); this.opt[k] = x === 'true' ? true : x === 'false' ? false : isNaN(+x) ? x : +x; save('opt', this.opt); U.settings(); if (k === 'bgm') this.sound.setMusic(true); if (k === 'sound') { this.sound.setSound(this.opt.sound); this.sound.setMusic(true); } if (k === 'voice' || k === 'sound') this.sound.loadVoice(); if (k === 'quality') U.toast('画質は、つぎに開いたときに変わります'); if (k === 'rank' && this.opt.rank === false) U.toast('これからの記録はのせません（すでにのった記録は残ります）', 3600); break; }
-      case 'join': U.join(); break;
+      case 'join': if (!this.me.named) { U.nick('join'); break; } U.join(); break;
       case 'dig': { let d = U.jd || ''; d = v === 'x' ? d.slice(0, -1) : (d + v).slice(0, 4); U.join(d); if (d.length === 4) this.joinRoom(d); break; }
       case 'enter': this.joinRoom(v, true); break;
       case 'solo': this.R = { solo: true, host: true, code: '', players: [this.prof(true)], set: { ...this.R.set, ...load('set', {}) } }; if (this.R.set.cpu === '0') this.R.set.cpu = 'mid'; U.lobby(this.R); this.sound.setMusic(true); break;
-      case 'make': this.makeRoom(); break;
+      case 'make': if (!this.me.named) { U.nick('make'); break; } this.makeRoom(); break;
       case 'share': { const d = { title: 'T&F GAME', text: `いっしょに走ろう！ 部屋番号は ${R.code}`, url: R.url }; try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(R.url); U.toast('リンクをコピーしました'); } } catch { } break; }
-      case 'ev': case 'theme': case 'cpu': if (!R.host) break; R.set[a] = v; if (R.solo) save('set', R.set); this.pushRoom(); break;
+      case 'fly': this.flyAt(v); break; case 'flyend': this.fl = null; this.setTheme(HOME); U.lobby(R); break;
+      case 'ev': case 'theme': case 'cpu': if (!R.host) break; U.pk = a; R.set[a] = v; if (R.solo) save('set', R.set); this.pushRoom(); break;
       case 'start': if (R.host) this.startEvent(); break; case 'again': if (R.host) this.startEvent(); break;
       case 'tolobby': if (R.host) { this.net.send({ t: 'lobby' }); this.toLobby(); } break;
       case 'leave': this.cancel = true; this.pub = false; this.qk = (this.qk || 0) + 1; this.endEvent(); this.net.close(); this.R = { solo: true, host: true, players: [], set: R.set }; if (!this.att) this.attract(); this.setTheme(HOME); U.title(); this.sound.setMusic(true); break;
@@ -163,7 +169,15 @@ class App {
       case 'stamp': { const o = { t: 'st', i: this.net.id, v }; U.feed(R.pub ? 'あなた' : this.me.name, v); this.sound.stamp(); if (!R.solo) this.net.send(o); break; }
     }
   }
-  prof(host) { return { id: this.net.id, u: this.rank.uid, name: this.pub ? pubName(this.net.id) : this.me.name, type: this.me.type, col: this.me.col, host: !!host, pts: 0, ver: VER }; }
+  prof(host) { return { id: this.net.id, u: this.rank.uid, name: this.pub ? pubShow(this.me.name, this.net.id) : this.me.name, type: this.me.type, col: this.me.col, host: !!host, pts: 0, ver: VER }; }
+  /** ニックネームが決まった。next があれば進み、部屋の中なら、みんなの画面の名前も変える */
+  nickOk() {
+    const U = this.ui, n = ($('#nk')?.value || '').trim().slice(0, 8), nx = U.nx, R = this.R; if (!n) { U.nickNo('ニックネームを入れてください。'); return; } if ((nx === 'quick' || U.name === 'pub') && !okName(n)) { U.nickNo('この名前は「だれかと対戦」では使えません。ほかの名前にしてください。'); return; }
+    this.act('name', n); if (nx === 'quick') { this.me.pubok = 1; save('me', this.me); } U.nickOff(); if (nx) { this.act(nx); return; } if (U.name === 'title') { U.title(); return; } const p = R.players?.find(p => p.id === this.net.id); if (!p || this.ev) return;
+    if (R.host) { p.name = this.shown(n, p.id); this.pushRoom(); } else { this.net.profile = this.prof(false); this.net.send({ t: 'me', name: n }); }
+  }
+  /** 部屋の中で見せる名前 */
+  shown(name, id) { return this.R.pub ? pubShow(name, id) : String(name || 'ななし').trim().slice(0, 8) || 'ななし'; }
   get url() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
   invited(code) { this.R.invite = code; const U = this.ui; U.show('inv', `<h2>部屋 <b class="num" style="font-size:44px;color:var(--time)">${code}</b> への招待</h2><label class="field" style="width:min(320px,90%)"><h3>ニックネーム（8文字まで・本名はさけてね）</h3><input id="nm" maxlength="8" value="" autocomplete="off"></label><button type="button" class="btn red big" data-a="enter" data-v="${code}">部屋にはいる</button><button type="button" class="back" data-a="title">タイトルへ</button>`, 'waitbox solid'); const i = $('#nm'); i.value = this.me.name; i.addEventListener('input', () => this.act('name', i.value)); }
 
@@ -171,7 +185,7 @@ class App {
   async quick(msg) {
     // 部屋を受け持つ人が抜けたとき：残った人が順番にさがし直すと、同じ部屋にまた集まれる
     const old = this.R.pub && msg ? this.R.players.map(p => p.id).filter(id => id !== this.R.players.find(p => p.host)?.id).sort() : [], turn = Math.max(0, old.indexOf(this.net.id)), U = this.ui, k = this.qk = (this.qk || 0) + 1, stop = () => this.cancel || this.qk !== k; this.endEvent(); if (!this.att) this.attract(); this.setTheme(HOME); if (this.net.connected || this.net.peer) this.net.close(); this.cancel = false; this.pub = true; this.net.tries = 1; this.sound.setMusic(true); this.R = { solo: false, host: false, pub: true, players: [], set: { ev: '100', theme: 'auto', cpu: 'mid' } };
-    U.wait('対戦相手をさがしています', msg || '相手には、自動でつく名前だけが見えます'); await new Promise(r => setTimeout(r, msg ? 900 + turn * 1500 : 350)); if (stop()) return; const r = await this.net.quick(VER, () => this.prof(false), stop).catch(() => null); if (stop()) { if (this.qk === k) this.net.close(); return; }
+    U.wait('対戦相手をさがしています', msg || `${pubShow(this.me.name, this.net.id)} として参加します`); await new Promise(r => setTimeout(r, msg ? 900 + turn * 1500 : 350)); if (stop()) return; const r = await this.net.quick(VER, () => this.prof(false), stop).catch(() => null); if (stop()) { if (this.qk === k) this.net.close(); return; }
     if (!r) { this.pub = false; this.net.close(); U.title(); U.toast('通信サーバーにつながりませんでした。電波を確かめて、もう一度ためしてください', 4200); return; }
     if (r.role === 'host') { this.R = { solo: false, host: true, pub: true, code: r.code, slot: r.n, players: [this.prof(true)], set: { ev: '100', theme: 'auto', cpu: 'mid' }, at: 0 }; U.pubRoom(this.R); this.pubTick(); }
     else { this.R.code = r.code; this.sound.join(); this.net.send({ t: 'rk', L: this.rank.share() }); if (this.pendRoom) { this.onRoom(this.pendRoom); this.pendRoom = null; } }
@@ -216,23 +230,23 @@ class App {
     this.joining = false; this.sound.join(); this.R = { solo: false, host: false, code, players: [], set: this.R.set }; this.pendRoom = null; for (const o of this.pend.splice(0)) this.onMsg(o, 'host'); this.net.send({ t: 'rk', L: this.rank.share() });
   }
   netEvents() {
-    const N = this.net, U = this.ui; N.on('state', (k, a) => this.ev?.onState(k, a)); N.on('join', (id, p, kind, again, fresh) => { const R = this.R; if (!p || p.ver !== VER) { N.raw({ t: 'ver' }, id); N.forget(id); return; } const old = R.players.find(x => x.id === id); if (old) { old.off = false; Object.assign(old, { name: R.pub ? pubName(id) : String(p.name).slice(0, 8), type: okType(p.type), col: (+p.col | 0) % PICK }); } else { if (R.players.length >= 8) { N.raw({ t: 'full' }, id); N.forget(id); return; } p.name = R.pub ? pubName(id) : String(p.name || 'ななし').slice(0, 8); R.players.push({ id, u: /^[a-z0-9]{8,14}$/.test(p.u) ? p.u : '', name: p.name, type: okType(p.type), col: (+p.col | 0) % PICK, pts: 0 }); if (!this.ev || R.pub) this.sound.join(); U.toast(R.pub ? `${p.name} がきました！${this.ev ? ' つぎの種目で対戦' : ''}` : `${p.name} がはいりました`); if (R.pub && R.at) R.at = Math.max(R.at, Math.round(N.now() + 6000)); } if (this.ev && fresh) { (this.ev.out ||= new Set()).add(id); this.ev.checkDone?.(); } if (fresh) N.send({ t: 'rk', L: this.rank.share() }, id); this.pushRoom(); });       // 種目の途中でページを開き直した人は、この種目では待たない
+    const N = this.net, U = this.ui; N.on('state', (k, a) => this.ev?.onState(k, a)); N.on('join', (id, p, kind, again, fresh) => { const R = this.R; if (!p || p.ver !== VER) { N.raw({ t: 'ver' }, id); N.forget(id); return; } const old = R.players.find(x => x.id === id); if (old) { old.off = false; Object.assign(old, { name: this.shown(p.name, id), type: okType(p.type), col: (+p.col | 0) % PICK }); } else { if (R.players.length >= 8) { N.raw({ t: 'full' }, id); N.forget(id); return; } p.name = this.shown(p.name, id); R.players.push({ id, u: /^[a-z0-9]{8,14}$/.test(p.u) ? p.u : '', name: p.name, type: okType(p.type), col: (+p.col | 0) % PICK, pts: 0 }); if (!this.ev || R.pub) this.sound.join(); U.toast(R.pub ? `${p.name} がきました！${this.ev ? ' つぎの種目で対戦' : ''}` : `${p.name} がはいりました`); if (R.pub && R.at) R.at = Math.max(R.at, Math.round(N.now() + 6000)); } if (this.ev && fresh) { (this.ev.out ||= new Set()).add(id); this.ev.checkDone?.(); } if (fresh) N.send({ t: 'rk', L: this.rank.share() }, id); this.pushRoom(); });       // 種目の途中でページを開き直した人は、この種目では待たない
     N.on('leave', (id, bye) => { const R = this.R, p = R.players.find(x => x.id === id); if (!p) return; if (bye) R.players = R.players.filter(x => x !== p); else { p.off = true; setTimeout(() => { if (p.off && !this.ev && R.players.includes(p)) { R.players = R.players.filter(x => x !== p); this.pushRoom(); } }, 25000); } U.toast(`${p.name} の接続が切れました`); this.pushRoom(); this.ev?.checkDone?.(); });
     N.on('msg', (o, from) => this.onMsg(o, from)); N.on('status', s => { if (s === 'lost') U.toast('接続が切れました。つなぎ直しています', 6000); if (s === 'back') U.toast('つながりました'); }); N.on('closed', () => { if (this.R.pub) { this.quick('相手との接続が切れたので、ほかの相手をさがしています'); return; } U.toast('部屋との接続が切れました', 4000); this.act('leave'); });
   }
   isGone(id) { const p = this.R.players.find(x => x.id === id); return !p || !!p.off || !!this.ev?.out?.has(id); }
   pushRoom() { const R = this.R; if (R.host && !R.solo) this.net.send({ t: 'room', players: R.players, set: R.set, code: R.code, busy: !!this.ev && !(R.pub && R.at), at: R.at || 0 }); if (R.pub) { if (!this.ev) this.ui.pubRoom(R); return; } if (!this.ev && (this.ui.name === 'lobby' || this.ui.name === 'wait')) this.ui.lobby(R); }
-  onRoom(o) { const R = this.R; R.players = o.players; R.set = o.set; R.code = o.code; R.at = o.at || 0; if (!(R.set?.ev in EVENTS)) R.set = { ...R.set, ev: '100' }; if (R.pub) { for (const p of R.players) p.name = pubName(p.id); if (!this.ev) this.ui.pubRoom(R, o.busy); return; } if (this.ev || this.ui.name === 'result') return; if (o.busy) this.ui.wait('いま競技中です', 'つぎの種目からいっしょに走れます', 'leave'); else this.ui.lobby(R); }
+  onRoom(o) { const R = this.R; R.players = o.players; R.set = o.set; R.code = o.code; R.at = o.at || 0; if (!(R.set?.ev in EVENTS)) R.set = { ...R.set, ev: '100' }; if (R.pub) { for (const p of R.players) p.name = pubShow(p.name, p.id); if (!this.ev) this.ui.pubRoom(R, o.busy); return; } if (this.ev || ['result', 'fly'].includes(this.ui.name) && !o.busy) return; if (o.busy) this.ui.wait('いま競技中です', 'つぎの種目からいっしょに走れます', 'leave'); else this.ui.lobby(R); }
   onMsg(o, from) {
-    const H = this.net.isHost; if (H && !['rdy', 'res', 'rk'].includes(o.t)) this.net.relay(o, from);
+    const H = this.net.isHost; if (H && !['rdy', 'res', 'rk', 'me'].includes(o.t)) this.net.relay(o, from);
     if (this.joining && !H && !['full', 'ver', 'closed', 'kick'].includes(o.t)) { this.pend.push(o); return; }       // 部屋に入りきるまでは、ためておいて順に読む
     switch (o.t) {
       case 'e': this.ev?.msg(o); break; case 'rk': this.rank.heard(o.L); break;
       case 'st': { const p = this.R.players.find(x => x.id === o.i); if (p) { this.ui.feed(p.name, o.v | 0); this.sound.stamp(); } break; }
-      case 'room': if (!this.net.up) this.pendRoom = o; else { this.pendRoom = null; this.onRoom(o); } break; case 'cfg': if (!(o.cfg?.ev in CLS)) break; if (this.R.pub) for (const e of o.cfg.entries) e.name = e.cpu ? (CPU_NAMES.includes(e.name) ? e.name : 'CPU') : pubName(e.id); this.R.at = 0; this.runEvent(o.cfg); break; case 'go': if (this.ev?.cfg.n === o.n) this.ev.go(o.T0); else this.pendGo = o; break;
-      case 'wt': this.waiting(o.L || []); break;
+      case 'room': if (!this.net.up) this.pendRoom = o; else { this.pendRoom = null; this.onRoom(o); } break; case 'cfg': if (!(o.cfg?.ev in CLS)) break; if (this.R.pub) for (const e of o.cfg.entries) e.name = e.cpu ? (CPU_NAMES.includes(e.name) ? e.name : 'CPU') : pubShow(e.name, e.id); this.R.at = 0; this.runEvent(o.cfg); break; case 'go': if (this.ev?.cfg.n === o.n) this.ev.go(o.T0); else this.pendGo = o; break;
+      case 'wt': this.waiting(o.L || []); break; case 'me': { const p = H && this.R.players.find(x => x.id === from); if (p) { p.name = this.shown(o.name, from); this.pushRoom(); } break; }
       case 'rdy': if (H && this.rdy && o.n === this.n) { this.rdy.add(from); this.tryGo(); } break; case 'res': if (H && this.ev && o.n === this.ev.cfg.n) { o.i = from; this.ev.onResult(o); } break;
-      case 'final': if (this.ev?.cfg.n === o.n) { this.R.players = o.players; if (this.R.pub) { for (const p of o.players) p.name = pubName(p.id); for (const r of o.rows) r.name = this.ev.cfg.entries.find(e => e.id === r.id)?.name || 'CPU'; } this.ev.onFinal(o.rows); } break; case 'lobby': this.toLobby(); break; case 'busy': break;
+      case 'final': if (this.ev?.cfg.n === o.n) { this.R.players = o.players; if (this.R.pub) { for (const p of o.players) p.name = pubShow(p.name, p.id); for (const r of o.rows) r.name = this.ev.cfg.entries.find(e => e.id === r.id)?.name || 'CPU'; } this.ev.onFinal(o.rows); } break; case 'lobby': this.toLobby(); break; case 'busy': break;
       case 'full': if (this.R.pub) { this.net.full = true; break; } this.net.close(); this.ui.title(); this.ui.toast('この部屋は満員です（8人まで）'); break; case 'ver': this.net.close(); this.ui.title(); this.ui.toast('ページを再読み込みしてから、もう一度はいってください', 4000); break;
       case 'kick': case 'closed': if (this.R.pub) { if (this.net.up) this.quick('相手が抜けたので、ほかの相手をさがしています'); break; } this.ui.toast('ホストが部屋を閉じました', 4000); this.act('leave'); break;
     }
@@ -259,11 +273,11 @@ class App {
   }
   startEvent() { const cfg = this.makeCfg(); this.n = cfg.n; this.rdy = new Set(); if (!this.R.solo) this.net.send({ t: 'cfg', cfg }); this.runEvent(cfg); clearTimeout(this.rt); if (!this.R.solo) this.rt = setTimeout(() => this.tryGo(true), 20000); }
   async runEvent(cfg) {
-    this.endEvent(); this.endAttract(); this.rebase(); this.pendGo = null; this.net.clearState(); this.sound.setMusic(false); this.sound.hush(); this.setTheme(cfg.theme); const th = this.world.theme; this.ui.wait(`${EVENTS[cfg.ev].name}　${th.full}`, EVENTS[cfg.ev].hint, 'leave'); this.pov.reset(); this.post.u.uDirt.value = 0; const E = this.ev = new CLS[cfg.ev](this, cfg); this.wake();
+    this.endEvent(); this.endAttract(); this.rebase(); this.pendGo = null; this.net.clearState(); this.sound.setMusic(false); this.sound.hush(); this.setTheme(cfg.theme); const pv = { n: cfg.n, ev: cfg.ev, theme: this.world.themeKey }; this.ui.nickOff(); this.ui.wait('競技場へ移動しています', '', 'leave', pv); this.pov.reset(); this.post.u.uDirt.value = 0; const E = this.ev = new CLS[cfg.ev](this, cfg); this.wake();
     try { await E.load(); } catch (e) { console.error(e); if (this.ev === E) { this.ui.toast('読み込みに失敗しました。電波を確かめてください', 4000); this.act('leave'); } return; } if (this.ev !== E) { E.dispose(); return; }
     // 1度描いてシェーダーを用意してから開始（開始直後のカクつき防止）
     E.warm?.(); this.renderer.compile(this.world.scene, this.cam); this.input.clear(); this.acts = 0; this.input.on = e => { this.acts++; E.input(e); };
-    if (this.R.solo) this.ui.hide(); else this.ui.wait('みんなの準備を待っています', EVENTS[cfg.ev].hint, 'leave');   // 始まると event.go() が閉じる
+    if (this.R.solo) this.ui.hide(); else this.ui.wait('みんなの準備を待っています', '', 'leave', pv);   // 始まると event.go() が閉じる
     if (this.R.solo) { E.go(this.net.now() + 350); } else if (this.net.isHost) { this.rdy.add(this.net.id); this.tryGo(); this.ui.hud(false); } else { this.net.send({ t: 'rdy', n: cfg.n }); if (this.pendGo?.n === cfg.n) E.go(this.pendGo.T0); }
   }
   tryGo(force) { const E = this.ev; if (!E || E.started || !this.rdy?.has(this.net.id)) return; const w = E.humans().filter(e => !this.rdy.has(e.id) && !this.isGone(e.id)); if (w.length && !force) { const L = w.map(e => e.id); this.waiting(L); this.net.send({ t: 'wt', L }); return; } clearTimeout(this.rt); const T0 = Math.round(this.net.now() + 900); this.net.send({ t: 'go', n: E.cfg.n, T0 }); E.go(T0); clearTimeout(this.ot); this.ot = setTimeout(() => { if (this.ev === E) E.checkDone(true); }, E.limit || 60000); }
@@ -290,7 +304,7 @@ class App {
     const box = () => this.ev === E && this.ui.name === 'result' && $('#rkln'), put = t => { const b = box(); if (b) { b.hidden = !t; b.innerHTML = t; } }; let ok = false; const w = setTimeout(() => !ok && put('みんなのランキングを確認中…'), 250), q = await E.kept.rk; ok = true; clearTimeout(w); if (!q || this.rank.state === 'off') { put(''); return; } const { p, n } = q; if (p && p <= 10) setTimeout(() => box() && this.sound.say('rkin'), 2600); put(p && p <= 10 ? `<b>みんなのランキング ${p}位</b>${p === 1 && n > 1 ? '　トップ！' : ''}` : p ? `みんなのランキング ${p}位（10位まで表示）` : '');
   }
   toLobby() { this.endEvent(); if (!this.att) this.attract(); this.setTheme(HOME); if (this.R.rec) this.ui.record(this.R.rec.g); else if (this.R.pub) this.ui.pubRoom(this.R); else this.ui.lobby(this.R); this.sound.setMusic(true); }
-  endEvent() { const E = this.ev; if (!E) return; this.ev = null; if (E.fin) { this.opt.runs = (this.opt.runs | 0) + 1; save('opt', this.opt); } save('lag', { v: +this.lag.v.toFixed(4) }); save('lagS', { v: +this.lagS.v.toFixed(4) }); if (this.R.host) this.R.players = this.R.players.filter(p => !p.off); clearTimeout(this.ot); clearTimeout(this.rt); this.input.on = null; this.ui.hud(false); this.ui.msg(''); E.dispose(); this.wl?.release?.().catch(() => { }); this.world.flash.value = 0; this.post.u.uZone.value = 0; }
+  endEvent() { const E = this.ev; if (!E) return; this.ev = null; if (E.fin) { this.opt.runs = (this.opt.runs | 0) + 1; save('opt', this.opt); } save('lag', { v: +this.lag.v.toFixed(4) }); save('lagS', { v: +this.lagS.v.toFixed(4) }); if (this.R.host) this.R.players = this.R.players.filter(p => !p.off); clearTimeout(this.ot); clearTimeout(this.rt); this.input.on = this.input.raw = null; this.ui.hud(false); this.ui.msg(''); E.dispose(); this.wl?.release?.().catch(() => { }); this.world.flash.value = 0; this.post.u.uZone.value = 0; }
   quitEvent() { const E = this.ev; if (!E) return; if (this.R.pub) this.act('leave'); else if (this.R.solo) this.toLobby(); else if (E.mineRec === undefined) { E.submit(null, { note: '棄権' }); E.retired = true; this.ui.toast('棄権しました'); } }
 }
 const app = new App(); app.boot().catch(e => { console.error(e); const m = $('#bootmsg'); if (m) m.textContent = /webgl/i.test(e.message) ? 'この端末では3D表示が使えません。別のブラウザでためしてください。' : '読み込みに失敗しました。電波を確かめて、ページを開き直してください。'; });

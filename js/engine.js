@@ -127,7 +127,7 @@ export function jumpDistance(v, deg) { const V = v * .91, a = 22 * Math.PI / 180
 export function throwDistance(v, deg, glide = .5) { const s = 18.2 + 1.66 * v, a = deg * Math.PI / 180; const r = s * Math.cos(a) / 9.81 * (s * Math.sin(a) + Math.sqrt((s * Math.sin(a)) ** 2 + 2 * 9.81 * 1.8)); return r * (.90 + .13 * glide) * (deg > 42 ? 1 - (deg - 42) * .012 : 1); }
 
 // ───────── CPU 選手（種番号が同じなら全員の画面で同じ走り） ─────────
-export const CPU_LV = { weak: { name: 'よわい', p: .44, sp: .10 }, mid: { name: 'ふつう', p: .64, sp: .09 }, strong: { name: 'つよい', p: .84, sp: .07 }, world: { name: '世界レベル', p: .985, sp: .03 } };
+export const CPU_LV = { weak: { name: 'よわい', p: .44, sp: .10 }, mid: { name: 'ふつう', p: .64, sp: .09 }, strong: { name: 'つよい', p: .84, sp: .07 }, world: { name: '世界級', p: .985, sp: .03 } };
 export function cpuTrace(kind, seed, lv = 'mid', { wind = 0, len = 100 } = {}) {
   const r = rng(seed), L = CPU_LV[lv] || CPU_LV.mid, p = clamp(L.p + (r() - .5) * 2 * L.sp, .15, 1), react = .125 + r() * .09, fade = r() * .05, e = kind === 'hurdle' ? new Hurdler({ wind }) : new Runner(kind, { wind });
   e.start(); const F = 60, rows = []; let s0 = 0, fin = null; e.stepQ = function () { }; const swing = r() * 6.28; const misses = kind === 'hurdle' ? HX.map(() => { const x = r(); return x < (1 - p) * .30 ? 0 : x < (1 - p) * .9 ? 1 : x < .62 ? 2 : 3; }) : null; const falls = [];

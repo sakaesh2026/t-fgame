@@ -67,7 +67,7 @@ export class Show {
     const kp = A.keepResult(E, rows); if (kp.pb && kp.me) kp.me.pbNew = true;
     const q = E.cfg.recm; if (q) for (const r of rows) { const z = r.id === 'rw' ? q.w : r.id === 'rj' ? q.j : null; if (z) r.tvName = z.n.split(/[（）]/)[0]; } this.top = rows.filter(r => r.rec != null); const f = this.top[0], w = this.win = f && who(E, f); let S = []; if (w?.ready) { try { S = shots(E, f, w).map(s => ({ ...s, type: 'rep', row: f })); } catch (e) { console.warn('replay', e); } }
     const pub = A.R.pub; if (A.opt.show === 'short') this.steps = S.slice(-1); else { this.steps = pub ? S.slice(-1) : [...S]; if (w?.ready) this.steps.push({ type: 'hero', T: pub ? 3 : 3.7 }); if (f) this.steps.push({ type: 'board', T: (pub ? 2.6 : 3.3) + Math.min(8, rows.length) * .17 }); }
-    A.input.on = e => { if (e.k === 'down' || e.k === 'jump') this.next(false); }; this.ui.tv({ skip: () => this.finish() }); this.next(true); if (S.length) this.snd.say('rep', { cut: true });
+    A.input.raw = null; A.input.on = e => { if (e.k === 'down' || e.k === 'jump') this.next(false); }; this.ui.tv({ skip: () => this.finish() }); this.next(true); if (S.length) this.snd.say('rep', { cut: true });
   }
   name(r) { return r.tvName || r.name; }
   next(auto) {
