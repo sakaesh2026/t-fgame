@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>通信チェック｜T&amp;F GAME</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="assets/icon-192.png">
+<style>
+  body{margin:0;background:#0a1020;color:#f4f5f0;font:600 16px/1.7 "Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI",sans-serif}
+  main{max-width:620px;margin:0 auto;padding:28px 20px 48px}
+  h1{font-size:24px;margin:0 0 6px} p{margin:0 0 16px;font-weight:500;color:rgba(244,245,240,.8)}
+  #sum{font-size:20px;font-weight:800;color:#fff;background:#1a2442;border-radius:6px;padding:16px 18px;margin:18px 0}
+  #sum.ok{background:#14703c}#sum.mid{background:#8a5a00}#sum.ng{background:#a92c1f}
+  ul{list-style:none;padding:0;margin:0;border-top:2px solid rgba(244,245,240,.25)}
+  li{display:flex;gap:12px;align-items:baseline;border-bottom:2px solid rgba(244,245,240,.25);padding:10px 0}
+  li span{flex:1} li b{font-size:15px;white-space:nowrap} .g{color:#6fe39b}.r{color:#ff9c90}.w{color:#ffd21f}
+  a,button{color:#0a1020;background:#f4f5f0;border:0;border-radius:6px;font-size:16px;font-weight:800;line-height:1;font-family:inherit;padding:16px 20px;text-decoration:none;display:inline-block;margin:22px 8px 0 0;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+  <h1>通信チェック</h1>
+  <p>いまの回線で対戦できるかを調べます。公共のWi-Fiなどで遊ぶ前に開いてください。10秒ほどかかります。</p>
+  <div id="sum" role="status">調べています…</div>
+  <ul id="list"></ul>
+  <button type="button" onclick="location.reload()">もう一度調べる</button><a href="./">ゲームにもどる</a>
+</main>
+<script type="module">
+import { Mqtt, BROKERS, ICE, loadPeer, NS, rid } from './js/net.js?v=7501c4a2';
+const list = document.querySelector('#list'), sum = document.querySelector('#sum');
+const row = t => { const l = document.createElement('li'); l.innerHTML = '<span></span><b class="w">確認中</b>'; l.firstChild.textContent = t; list.append(l); return (ok, s) => { l.lastChild.className = ok ? 'g' : 'r'; l.lastChild.textContent = s; return ok; }; };
+const limit = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
+
+async function peer() { // 目印サーバー → 端末どうしの接続（自分と自分をつないで試す）
+  const a = row('相手をさがすサーバー'), b = row('端末どうしの直接接続'); let A, B;
+  try {
+    const Peer = await loadPeer(), id = NS + 'check-' + rid(10); const o = { debug: 0, config: { iceServers: ICE } };
+    const open = i => limit(new Promise(r => { const p = i ? new Peer(i, o) : new Peer(o); p.on('open', () => r(p)); p.on('error', () => r(null)); }), 8000);
+    [A, B] = await Promise.all([open(id), open()]); if (!a(!!(A && B), A && B ? 'OK' : 'つながりません')) return b(false, '確認できません');
+    const t = await limit(new Promise(r => { A.on('connection', c => c.on('data', d => c.send(d))); const c = B.connect(id, { reliable: true, serialization: 'json' }); let s; c.on('open', () => { s = performance.now(); c.send({ x: 1 }); }); c.on('data', () => r(performance.now() - s)); }), 8000);
+    return b(t != null, t != null ? `OK（往復 ${Math.max(1, Math.round(t))}ミリ秒）` : 'つながりません');
+  } catch { a(false, 'つながりません'); return b(false, '確認できません'); } finally { A?.destroy(); B?.destroy(); }
+}
+async function ice() { // 家の外の相手とつながりそうか
+  const f = row('外の回線の相手との直接接続'); try { const pc = new RTCPeerConnection({ iceServers: ICE }), kinds = new Set(); pc.createDataChannel('x'); pc.onicecandidate = e => { const k = / typ (\w+)/.exec(e.candidate?.candidate || '')?.[1]; if (k) kinds.add(k); }; await pc.setLocalDescription(await pc.createOffer()); const t = performance.now(); while (performance.now() - t < 6000 && !kinds.has('srflx') && !kinds.has('relay')) await new Promise(r => setTimeout(r, 150)); pc.close(); const ok = kinds.has('srflx') || kinds.has('relay'); return f(ok, ok ? 'できそう' : 'むずかしい'); } catch { return f(false, 'むずかしい'); }
+}
+async function stay(url, m) { // ランキングの一覧を置いておけるか：置いて、別の接続から読めたら消す
+  const tp = NS + 'check/' + rid(12), x = rid(6); if (!await m.keep(tp, { x }, 4000)) return false; const n = new Mqtt(url); try { await n.connect(6000); return !!await limit(new Promise(r => n.sub(tp, (o, _, kept) => r(kept && o?.x === x))), 4000); } catch { return false; } finally { m.keep(tp, null); n.close(); await new Promise(r => setTimeout(r, 300)); }
+}
+async function relay(url, i) {
+  const f = row(`中継サーバー ${i + 1}（${new URL(url).hostname}）`); const m = new Mqtt(url); try { await m.connect(7000); const tp = NS + 'check/' + rid(12), s = performance.now(); const t = await limit(new Promise(r => { m.sub(tp, () => r(performance.now() - s)); const k = setInterval(() => m.pub(tp, { x: 1 }), 400); setTimeout(() => clearInterval(k), 4000); m.pub(tp, { x: 1 }); }), 5000); if (t == null) return f(false, '返事がありません'); const k = await stay(url, m); return f(true, k ? 'OK（ランキングも残せる）' : 'OK（ランキングは残せない）'); } catch { return f(false, 'つながりません'); } finally { m.close(); }
+}
+const [p, q, ...r] = await Promise.all([peer(), ice(), ...BROKERS.map(relay)]); const any = r.some(Boolean);
+[sum.textContent, sum.className] = p && (q || any) ? ['この回線で対戦できます', 'ok'] : any ? ['中継サーバーを使って対戦できます（少し遅れることがあります）', 'mid'] : p ? ['同じWi-Fiの相手となら対戦できます', 'mid'] : ['この回線では対戦できません。別の回線（スマートフォンの通信など）でためすか、「ひとりで走る」で遊んでください', 'ng'];
+</script>
+</body>
+</html>
